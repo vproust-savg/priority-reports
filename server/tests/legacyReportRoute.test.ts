@@ -2,15 +2,14 @@
 // FILE: server/tests/legacyReportRoute.test.ts
 // PURPOSE: The legacy GET /:reportId data route is retired (env-toggle
 //          spec §7): explicit 404 JSON (the production SPA catch-all
-//          would otherwise serve index.html), /list still works, and
-//          reports.ts keeps registering customer-returns.
+//          would otherwise serve index.html), /list still works, and the
+//          retired reports answer 404 without reaching Priority.
 // USED BY: Vitest
 // ═══════════════════════════════════════════════════════════════
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { createTestClient } from './helpers/createTestClient';
 import { app } from '../src/index';
-import { getReport } from '../src/config/reportRegistry';
 import { fetchWithRetry } from '../src/services/priorityHttp';
 
 const cache = vi.hoisted(() => ({
@@ -24,7 +23,7 @@ vi.mock('../src/services/priorityHttp', () => ({
 describe('legacy GET /:reportId retirement', () => {
   it('returns 404 JSON for the retired data route', async () => {
     const client = await createTestClient(app);
-    const res = await client.get('/api/v1/reports/grv-log');
+    const res = await client.get('/api/v1/reports/grv-log-supabase');
     expect(res.status).toBe(404);
     expect(res.body.error).toMatch(/retired/i);
   });
@@ -34,13 +33,10 @@ describe('legacy GET /:reportId retirement', () => {
     const res = await client.get('/api/v1/reports/list');
     expect(res.status).toBe(200);
     const ids = res.body.reports.map((report: { id: string }) => report.id);
-    expect(ids).toEqual(expect.arrayContaining([
-      'grv-log', 'grv-log-supabase', 'customer-returns', 'customer-returns-supabase',
-    ]));
-    expect(ids).not.toContain('bbd');
+    expect(ids).toEqual(['grv-log-supabase', 'customer-returns-supabase']);
   });
 
-  it.each(['grv-log', 'grv-log-supabase', 'customer-returns', 'customer-returns-supabase'])(
+  it.each(['grv-log-supabase', 'customer-returns-supabase'])(
     'dispatches %s to query validation', async (id) => {
       const client = await createTestClient(app);
       const res = await client.post(`/api/v1/reports/${id}/query`).send({ filterGroup: null });
@@ -48,13 +44,11 @@ describe('legacy GET /:reportId retirement', () => {
       expect(res.body.error).toBe('Invalid request body');
     },
   );
-
-  it('still registers customer-returns via side-effect import', () => {
-    expect(getReport('customer-returns')).toBeDefined();
-  });
 });
 
-describe('retired BBD endpoints', () => {
+// WHY: grv-log and customer-returns read Priority directly for anyone who had the
+// address (retired 2026-12-27). No route may reach Priority through them again.
+describe.each(['bbd', 'grv-log', 'customer-returns'])('retired report %s', (id) => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.clearAllMocks();
@@ -68,13 +62,13 @@ describe('retired BBD endpoints', () => {
     ['post', 'export'],
     ['post', 'refresh'],
     ['post', 'extend'],
-  ] as const)('returns a JSON 404 for %s /bbd/%s', async (method, path) => {
+  ] as const)('returns a JSON 404 for %s %s', async (method, path) => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     const client = await createTestClient(app);
-    const response = await client[method](`/api/v1/reports/bbd/${path}`);
+    const response = await client[method](`/api/v1/reports/${id}/${path}`);
     expect(response.status).toBe(404);
-    expect(response.body).toEqual({ error: 'Report not found: bbd' });
+    expect(response.body).toEqual({ error: `Report not found: ${id}` });
     expect(cache.invalidateByPrefix).not.toHaveBeenCalled();
     expect(fetchWithRetry).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();

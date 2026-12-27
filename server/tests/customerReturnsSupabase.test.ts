@@ -180,12 +180,10 @@ describe('report definition', () => {
     }
   });
 
-  it('uses dated refresh, uncached line rows and fallback export', () => {
+  it('uses dated refresh and the fallback export', () => {
     const r = report();
-    expect(r.explodeRows).toBeUndefined();
     expect(r.refreshSource).toBeTypeOf('function');
     expect(r.exportConfig).toBeUndefined();
-    expect(r.disableCache).toBe(true);
     expect(r.clientSidePagination).toBe(true);
   });
 });

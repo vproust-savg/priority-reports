@@ -1,11 +1,8 @@
 // ═══════════════════════════════════════════════════════════════
-// FILE: server/src/services/serverClientFilter.ts
-// PURPOSE: Server-side replica of client/src/utils/clientFilter.ts.
-//          Applies client-only filter conditions to rows so exported
-//          data matches what the user sees in the dashboard.
-// WHY NOT SHARED: The shared/ directory is types-only per project
-//          convention. This is intentional duplication (~70 lines).
-// USED BY: routes/export.ts, routes/query.ts
+// FILE: server/tests/helpers/serverClientFilter.ts
+// PURPOSE: The filter rules in plain JavaScript, kept as the yardstick the SQL
+//          filters are compared with (the retired Priority reports used them).
+// USED BY: tests/sqlFilterBuilder.test.ts
 // EXPORTS: applyServerClientFilters
 // ═══════════════════════════════════════════════════════════════
 

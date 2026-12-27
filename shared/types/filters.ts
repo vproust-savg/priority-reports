@@ -3,7 +3,7 @@
 // PURPOSE: Types for the advanced filter engine. FilterGroup is a
 //          tree structure with AND/OR groups, one level of nesting.
 //          Used by both backend (OData translation) and frontend (UI state).
-// USED BY: routes/query.ts, odataFilterBuilder.ts, FilterBuilder.tsx,
+// USED BY: routes/query.ts, sqlFilterBuilder.ts, FilterBuilder.tsx,
 //          ReportTableWidget.tsx, routes/filters.ts
 // EXPORTS: FilterOperator, FilterCondition, FilterGroup,
 //          ColumnFilterType, ColumnFilterMeta, FilterOption,

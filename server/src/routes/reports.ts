@@ -11,12 +11,8 @@ import { Router } from 'express';
 import { reportRegistry } from '../config/reportRegistry';
 
 // WHY: Import report definitions so they self-register into reportRegistry.
-// reports.ts is the ONLY module importing customerReturns — removing these
-// imports would silently drop that report from every route.
-import '../reports/grvLog';
 import '../reports/grvLogSupabase';
 import '../reports/customerReturnsSupabase';
-import '../reports/customerReturns';
 
 export function createReportsRouter(): Router {
   const router = Router();
@@ -38,9 +34,8 @@ export function createReportsRouter(): Router {
     next();
   });
 
-  // WHY: Legacy data route retired 2026-08-03 (env-toggle spec §7) — it
-  // bypassed the environment override, env-scoped caching, and
-  // disableCache. POST /:reportId/query replaced it in Spec 02; zero
+  // WHY: Legacy data route retired 2026-08-03 (env-toggle spec §7).
+  // POST /:reportId/query replaced it in Spec 02; zero
   // callers remained. Explicit 404 because in production the SPA
   // catch-all would otherwise answer old API URLs with index.html.
   router.get('/:reportId', (req, res) => {

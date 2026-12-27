@@ -5,7 +5,7 @@
 A web dashboard that visualizes Priority ERP data, embedded in Airtable via Omni.
 Reports are **widgets** arranged on **configurable pages**. Adding a page or rearranging widgets requires editing one config file — no component code changes.
 
-**Data flow:** The Food Safety pages query and export saved Priority data through Express and Supabase. Refresh requests a new Priority read for the selected document dates (inclusive, up to 31 days). Customer Returns attachment downloads and the legacy report APIs use Priority directly. Airtable supplies the Receiving Log workbook template.
+**Data flow:** The Food Safety pages query and export saved Priority data through Express and Supabase. Refresh requests a new Priority read for the selected document dates (inclusive, up to 31 days). Customer Returns attachment downloads are the only route that reads Priority directly (since 2026-12-27). Airtable supplies the Receiving Log workbook template.
 **Language:** TypeScript strict mode throughout. Zero plain JavaScript.
 **Maintained by:** Claude Code (sole developer).
 
@@ -13,12 +13,10 @@ Reports are **widgets** arranged on **configurable pages**. Adding a page or rea
 
 | Report id | Page | Key behavior |
 |-----------|------|--------------|
-| `grv-log` | Legacy API only | Direct `DOCUMENTS_P` reads, uncached queries, opt-in Live/UAT override, vendor V8491 excluded, template-mode Excel export |
 | `grv-log-supabase` | `/food-safety/receiving-log` | GRVs read from Supabase view `priority_reports.grv_receiving_log` (remarks parsed by the sync; V8491 excluded in the view); SQL-side filters (`sqlFilterBuilder.ts`), TTT Check column after Truck Condition = the view's `ttt_check` (N/A when the GRV has nothing refrigerated/frozen per LOGPART SPEC13, else the Temp Tracker Included answer with Yes→Accept; migration 0257, supabase-priority PR 219); Excel export is the official GRV Log form (title, R5 stamp, instructions, Verified By / Date) around the page's 17 columns A–Q (`exportConfig.relabelHeaders`), tab Inbound Log 2026, file `GRV-Log-<date>.xlsx`, Refresh re-reads the Date filter's range, at most 31 calendar days, via `priority_reports.request_grv_refresh(p_from date, p_to date)` (requires supabase-priority migration 0325). Live only |
-| `customer-returns` | Legacy API only | Direct `DOCUMENTS_N` reads with `STATDES eq 'Final'`, one row per return line, downloads through `/api/v1/attachments` |
 | `customer-returns-supabase` | `/food-safety/customer-returns` | Final returns read from Supabase view `priority_reports.customer_returns_log` (one row per line; remarks parsed and masked in the DB; file list as jsonb, downloads still through `/api/v1/attachments`); SQL-side filters; Invoice # relabelled Credit Memo # (the view's ivnum is the credit memo); standard Excel export; Refresh requests the Date filter’s range via `priority_reports.request_return_refresh(p_from date, p_to date)`. Live only |
 
-The older `/food-safety/receiving-log-supabase` and `/food-safety/customer-returns-supabase` embed URLs redirect to their respective staff pages. The Purchasing department and Best By Dates page are retired.
+The older `/food-safety/receiving-log-supabase` and `/food-safety/customer-returns-supabase` embed URLs redirect to their respective staff pages. The Purchasing department, the Best By Dates page and the direct Priority reports `grv-log` and `customer-returns` are retired: their API addresses answer 404 (`server/tests/legacyReportRoute.test.ts`).
 
 **Spec workflow:** numbered specs 01–13 are archived in `specs/done/` (read-only history). New work uses dated files: design spec in `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`, implementation plan in `docs/superpowers/plans/`. Mark the spec `**Status:** Implemented (date)` once deployed. Non-trivial plans get a Codex adversarial review (`/codex:adversarial-review`) before approval.
 
@@ -75,14 +73,14 @@ Both must pass cleanly — any TypeScript error kills the Railway Docker build.
 
 - `SUPABASE_GRV_DATABASE_URL` (optional): session-pooler URL for role `priority_reports_server`, which needs read access to both report views and execute access to the `request_grv_refresh` / `grv_refresh_status` and `request_return_refresh` / `return_refresh_status` functions in `priority_reports`. Without a connection, staff report queries return 503. It is set only as a Railway variable (no local `.env` copy): for local live checks run the server with `railway run -p ba2225e5-2792-4708-aa66-d3b178cfb8d0 -e production -s priority-reports -- …`, which also injects production Priority credentials.
 - `PRIORITY_ENV=uat|production` selects the `PRIORITY_UAT_*` or `PRIORITY_PROD_*` credentials from `.env` (`server/src/config/environment.ts`). With `NODE_ENV=production` the server refuses to boot unless `PRIORITY_ENV` is set explicitly.
-- Both staff widgets use the live Supabase mirror. Only the legacy `grv-log` API honors a per-request `environment` on query, filters and export through `allowEnvOverride` and `server/src/config/priorityEnvContext.ts`. Attachment downloads use the server’s configured Priority environment.
-- Redis keys are environment-scoped (query, export, filters), so Live and UAT data never mix. Responses carry `meta.priorityEnv` as provenance — assert it in probes.
+- Both staff widgets use the live Supabase mirror. Attachment downloads use the server's configured Priority environment; production needs only the `PRIORITY_PROD_*` credentials.
+- Redis holds only the filter options (1 hour); report rows are never cached.
 
 ## Project Structure
 
 ```
 ├── server/
-│   ├── src/config/      ← environment, Priority creds, env override context, reportRegistry
+│   ├── src/config/      ← environment, Priority creds, reportRegistry
 │   ├── src/reports/     ← one self-registering report definition per file
 │   ├── src/routes/      ← reports, query, queryRefresh, filters, export, attachments, health
 │   ├── src/services/    ← Supabase reads and dated refresh, Priority HTTP + rate limit, cache, Excel, Airtable templates, HTML parsers
@@ -184,7 +182,7 @@ This code is maintained exclusively by LLMs. Every decision optimizes for AI rea
 |------|----------|---------|
 | `client/src/config/departments.ts` + `pages.ts` | **WHERE** | Departments (URL prefix + nav) and which widgets appear on which pages, in what layout |
 | `client/src/config/widgetRegistry.ts` | **HOW** | Which React component renders each widget type |
-| `server/src/config/reportRegistry.ts` + `server/src/reports/*.ts` | **WHAT** | Which reports exist: entity, columns, OData query, row transform, and opt-ins (`clientSidePagination`, `fetchRows`, `refreshSource`, `disableCache`, `allowEnvOverride`, `excelStyle`, `exportConfig`) |
+| `server/src/config/reportRegistry.ts` + `server/src/reports/*.ts` | **WHAT** | Which reports exist: view, columns, `fetchRows`, `fetchFilters`, row transform, and opt-ins (`clientSidePagination`, `refreshSource`, `queryWarnings`, `excelStyle`, `exportConfig`) |
 
 The Airtable "API Reports" table is Victor's request tracker (status/comments) and holds the GRV Excel export template that `templateService.ts` reads by Airtable record ID. It does not define which reports exist.
 
@@ -264,7 +262,6 @@ The Airtable "API Reports" table is Victor's request tracker (status/comments) a
 - Using Airtable field names instead of field IDs
 - Interpolating user input directly into OData `$filter` queries — validate with `z.string().regex(/^[a-zA-Z0-9_-]+$/)`
 - Building `$expand` with `URLSearchParams` — it percent-encodes `(` `)` and Priority rejects the query. Append `$expand=…` to the URL string raw.
-- Letting the request `environment` field reach a write route or a report without `allowEnvOverride` — the override is opt-in on purpose (see Environments)
 - Changing the `ApiResponse` envelope shape without reviewing all consumers
 - Using `app.get('*', ...)` for SPA catch-all — Express 5 requires `app.get('/{*path}', ...)` (path-to-regexp v8 needs named params)
 - Confusing Express and React Router catch-all syntax — Express 5 uses `/{*path}`, React Router uses `path="*"`. They live in the same project but use different path syntaxes.

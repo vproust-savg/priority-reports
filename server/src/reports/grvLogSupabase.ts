@@ -2,7 +2,7 @@
 // FILE: server/src/reports/grvLogSupabase.ts
 // PURPOSE: GRV Log report backed by the Supabase view
 //          priority_reports.grv_receiving_log (one row per GRV, remarks
-//          already parsed, vendor V8491 already excluded). Twin of grv-log.
+//          already parsed, vendor V8491 already excluded).
 // USED BY: config/reportRegistry.ts (auto-registers on import)
 // EXPORTS: transformGrvSupabaseRow, buildHistoryFloorWarnings,
 //          refreshGrvSource, GRV_SUPABASE_HISTORY_FLOOR
@@ -11,12 +11,18 @@
 import type { ColumnDefinition, ColumnFilterMeta, FilterGroup, FilterOption } from '@shared/types';
 import { reportRegistry } from '../config/reportRegistry';
 import { createDatedReportRefresh } from '../services/datedReportRefresh';
-import { GRV_LOG_TEMPLATE_RECORD_ID, GRV_LOG_SHEET_NAME } from './grvLog';
 import { querySupabase } from '../services/supabaseDb';
 import { buildSqlWhere } from '../services/sqlFilterBuilder';
 import { staysOnOrAfterFloor } from '../services/historyFloorWarnings';
 
-// WHY: Same columns as grv-log (labels, order, copyable). TTT Check is the view's
+// WHY: Airtable record ID of the GRV Log template row (API Reports table).
+const GRV_LOG_TEMPLATE_RECORD_ID = 'recJluOijRUZcZnBS';
+
+// WHY: The template's tab reads "Inbound Log 2025"; Victor wants the 2026 log
+// (2026-11-02).
+const GRV_LOG_SHEET_NAME = 'Inbound Log 2026';
+
+// WHY: TTT Check is the view's
 // ttt_check: N/A when the GRV received nothing refrigerated or frozen (LOGPART
 // SPEC13), else the Temp Tracker Included answer with Yes shown as Accept
 // (Victor, 2026-11-02; migration 0257 in supabase-priority).
@@ -40,8 +46,7 @@ const columns: ColumnDefinition[] = [
   { key: 'receivedBy', label: 'Received By', type: 'string' },
 ];
 
-// WHY: Every column filters in SQL (filterLocation 'server'), unlike grv-log where
-// remark-derived columns filter in the client. The view already holds parsed
+// WHY: Every column filters in SQL (filterLocation 'server'). The view already holds parsed
 // remarks, so Postgres can filter them all and the client never needs the full set.
 // sqlColumn names the view column; it is the only thing interpolated into SQL.
 const filterColumns: ColumnFilterMeta[] = [
@@ -76,12 +81,6 @@ const SELECT_SQL =
   'totprice::float8 as totprice, driver_id, license_plate, truck_temp, product_temp, ' +
   'product_condition, truck_condition, ttt_check, ' +
   'comments, ownerlogin from priority_reports.grv_receiving_log';
-
-// WHY: buildQuery is required by ReportConfig but unused here: fetchRows replaces
-// the whole Priority path (query.ts and export.ts skip buildQuery for such reports).
-function buildQuery(): Record<string, never> {
-  return {};
-}
 
 async function fetchRows(
   filterGroup: FilterGroup,
@@ -121,8 +120,8 @@ async function fetchFilters(): Promise<Record<string, FilterOption[]>> {
 }
 
 // WHY: curdate arrives as a raw 'YYYY-MM-DD' string (supabaseDb parses the date
-// type that way), and the client expects the same midnight-UTC ISO form grv-log
-// returns from Priority. The view's parsed columns are already text or null.
+// type that way), and the client expects the same midnight-UTC ISO form.
+// The view's parsed columns are already text or null.
 export function transformGrvSupabaseRow(raw: Record<string, unknown>): Record<string, unknown> {
   return {
     date: `${raw.curdate}T00:00:00Z`,
@@ -166,20 +165,14 @@ reportRegistry.set('grv-log-supabase', {
   // that the file not say Supabase (2026-11-02).
   name: 'GRV Log',
   entity: 'priority_reports.grv_receiving_log',
-  // WHY: Receiving needs the latest state every search, same as grv-log.
-  disableCache: true,
   // WHY: fetchRows loads the whole filtered set (capped by query.ts); the widget
   // paginates in memory.
   clientSidePagination: true,
   columns,
   filterColumns,
-  buildQuery,
   transformRow: transformGrvSupabaseRow,
   fetchRows,
   fetchFilters,
-  // WHY: No-op kept so the /refresh route's optional-chain call site stays valid
-  // (no in-memory cache exists for this report).
-  clearMemoryCache: () => {},
   queryWarnings: buildHistoryFloorWarnings,
   refreshSource: refreshGrvSource,
   // WHY: The official GRV Log form (title, revision stamp, instructions, Verified
