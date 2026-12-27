@@ -17,7 +17,6 @@ const range = { from: '2026-10-01', to: '2026-10-31' };
 
 function setup(hasSourceRefresh: boolean) {
   const refreshSource = vi.fn().mockResolvedValue({ status: 'done' });
-  const clearMemoryCache = vi.fn();
   const cache = {
     get: vi.fn(),
     set: vi.fn(),
@@ -31,9 +30,9 @@ function setup(hasSourceRefresh: boolean) {
     entity: 'TEST',
     columns: [],
     filterColumns: [],
-    buildQuery: () => ({}),
+    fetchRows: vi.fn(),
+    fetchFilters: vi.fn(),
     transformRow: (row) => row,
-    clearMemoryCache,
     refreshSource: hasSourceRefresh ? refreshSource : undefined,
   });
   const router = createQueryRefreshRouter(cache);
@@ -47,7 +46,7 @@ function setup(hasSourceRefresh: boolean) {
     });
     router(req, res as unknown as Response, (error?: unknown) => reject(error ?? new Error('Route did not respond')));
   });
-  return { post, refreshSource, clearMemoryCache, cache };
+  return { post, refreshSource, cache };
 }
 
 afterEach(() => {
@@ -56,13 +55,12 @@ afterEach(() => {
 
 describe('POST /:reportId/refresh', () => {
   it('forwards a 31-day range and disconnect signal after invalidating the cache', async () => {
-    const { post, refreshSource, clearMemoryCache, cache } = setup(true);
+    const { post, refreshSource, cache } = setup(true);
 
     expect(await post(range)).toEqual({
       status: 200,
       body: { message: `Cache refreshed for ${reportId}`, keysDeleted: 2, status: 'done' },
     });
-    expect(clearMemoryCache).toHaveBeenCalledOnce();
     expect(cache.invalidateByPrefix).toHaveBeenCalledWith(`query:${reportId}:`);
     expect(refreshSource).toHaveBeenCalledWith(range, expect.any(AbortSignal));
     expect(cache.invalidateByPrefix.mock.invocationCallOrder[0]).toBeLessThan(refreshSource.mock.invocationCallOrder[0]);
@@ -78,22 +76,20 @@ describe('POST /:reportId/refresh', () => {
     { body: { from: range.to, to: range.from }, message: /on or after/ },
     { body: { from: range.from, to: '2026-11-01' }, message: /at most 31 days/ },
   ])('rejects $body before clearing cache or refreshing the source', async ({ body, message }) => {
-    const { post, refreshSource, clearMemoryCache, cache } = setup(true);
+    const { post, refreshSource, cache } = setup(true);
 
     expect(await post(body)).toEqual({ status: 400, body: { error: expect.stringMatching(message) } });
-    expect(clearMemoryCache).not.toHaveBeenCalled();
     expect(cache.invalidateByPrefix).not.toHaveBeenCalled();
     expect(refreshSource).not.toHaveBeenCalled();
   });
 
   it.each([undefined, { from: 'ignored' }])('keeps cache-only refresh working with body %j', async (body) => {
-    const { post, refreshSource, clearMemoryCache, cache } = setup(false);
+    const { post, refreshSource, cache } = setup(false);
 
     expect(await post(body)).toEqual({
       status: 200,
       body: { message: `Cache refreshed for ${reportId}`, keysDeleted: 2 },
     });
-    expect(clearMemoryCache).toHaveBeenCalledOnce();
     expect(cache.invalidateByPrefix).toHaveBeenCalledWith(`query:${reportId}:`);
     expect(refreshSource).not.toHaveBeenCalled();
   });

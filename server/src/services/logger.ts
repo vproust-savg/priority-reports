@@ -14,7 +14,6 @@ export function logApiCall(entry: {
   cacheHit: boolean;
   rowCount?: number;
   statusCode: number;
-  odataFilter?: string;
   // WHY: Which Priority environment served this request (GRV UAT/Live
   // toggle). Absent for routes that never resolve an environment.
   environment?: string;

@@ -1,24 +1,14 @@
 // ═══════════════════════════════════════════════════════════════
 // FILE: server/src/config/reportRegistry.ts
 // PURPOSE: Code-defined report configs. Each report specifies its
-//          Priority entity, columns, OData query builder, and row
+//          Supabase view, columns, row fetch, filter options, and row
 //          transformer. Adding a report = one file + register here.
 // USED BY: routes/reports.ts, routes/filters.ts
-// EXPORTS: ReportConfig, ReportFilters, ExportConfig, ExcelStyle, RefreshOutcome, reportRegistry, getReport
+// EXPORTS: ReportConfig, ExportConfig, ExcelStyle, RefreshOutcome, reportRegistry, getReport
 // ═══════════════════════════════════════════════════════════════
 
 import type { ColumnDefinition, ColumnFilterMeta, FilterGroup, FilterOption } from '@shared/types';
 import type { RefreshDateRange } from '@shared/utils/refreshDateRange';
-import type { ODataParams } from '../services/priorityClient';
-
-export interface ReportFilters {
-  from?: string;
-  to?: string;
-  vendor?: string;
-  status?: string;
-  page?: number;
-  pageSize?: number;
-}
 
 export interface ExportConfig {
   // WHY: Airtable record ID of the template row in the API Reports table.
@@ -71,60 +61,21 @@ export interface ReportConfig {
   // WHY: Column filter metadata tells the frontend what operators/inputs
   // each column supports and whether filtering happens server-side or client-side.
   filterColumns: ColumnFilterMeta[];
-  buildQuery: (filters: ReportFilters) => ODataParams;
   transformRow: (raw: Record<string, unknown>) => Record<string, unknown>;
-  // WHY: Priority's $expand truncates responses for some entities (DOCUMENTS_P).
-  // Reports that need sub-form data use this to fetch it in a second step.
-  // The optional signal lets query.ts stop enrichment between batches when
-  // the client disconnected (env toggle switch, unmount) — implementations
-  // that ignore it still type-check.
-  enrichRows?: (
-    rows: Record<string, unknown>[],
-    signal?: AbortSignal,
-  ) => Promise<Record<string, unknown>[]>;
-  // WHY: Expands one parent row into N rows — one per sub-form line item (e.g.,
-  // Customer Returns: one row per returned SKU). Runs AFTER enrichRows so any
-  // enriched fields are copied onto each exploded row, but is independent of
-  // enrichment success: line items come from the parent $expand, so they survive
-  // a remarks/attachments enrichment failure. Returns rows unchanged when a parent
-  // has no line items (still one row, with blank line fields).
-  explodeRows?: (rows: Record<string, unknown>[]) => Record<string, unknown>[];
   // WHY: Optional Excel export configuration. When present, the export
   // endpoint uses the Airtable template with this column mapping.
   // When absent, export falls back to a basic Excel with headers + data.
   exportConfig?: ExportConfig;
-  // WHY: Per-report filter fetching. When absent, filters.ts falls back to
-  // hardcoded GRV Log logic. Avoids modifying grvLog.ts for multi-report support.
-  fetchFilters?: () => Promise<Record<string, FilterOption[]>>;
-  // WHY: When true, query.ts uses the report's own $filter/$top/$skip from
-  // buildQuery() instead of overriding them. All post-fetch rows are returned
-  // to the frontend, which handles pagination client-side.
+  fetchFilters: () => Promise<Record<string, FilterOption[]>>;
+  // WHY: When true, query.ts returns every fetched row and the frontend
+  // handles pagination client-side.
   clientSidePagination?: boolean;
   // WHY: Per-report Excel styling for print-ready exports. Column widths and font size
   // are applied by excelExporter.ts. When absent, fallback uses auto-width and default font.
   excelStyle?: ExcelStyle;
-  // WHY: Hook for reports that maintain their own in-memory state alongside
-  // Redis. The refresh endpoint invokes this so reports can flush their
-  // private caches when the user clicks Refresh. Optional — most reports
-  // don't need it. (grv-log keeps it as a no-op after adopting disableCache.)
-  clearMemoryCache?: () => void;
-  // WHY: When true, the POST /:reportId/query route skips both the Redis
-  // cache lookup/write AND any per-report in-memory caches. Use for reports
-  // that must always reflect the latest Priority data (e.g., GRV log for
-  // receiving operations where stale data risks shipping the wrong goods).
-  disableCache?: boolean;
-  // WHY: When true, query/filters/export honor the request's `environment`
-  // field (UAT/Live toggle) for THIS report only. Everything else ignores
-  // the field, and write routes never read it — so only grv-log reads can
-  // be pointed at UAT. Single opt-in point, greppable.
-  allowEnvOverride?: boolean;
-  // WHY: Source-agnostic row fetch. When present, query/export skip Priority
-  // entirely (buildQuery, OData filters and client-only filtering are bypassed)
-  // and take already-filtered raw rows from here; transformRow still runs. The query route also bypasses enrichRows/explodeRows, but export
-  // still runs them if defined, so fetchRows reports must not define them.
-  // `limit` is the cap + 1 so the route can detect truncation. Used by the
-  // Supabase-backed GRV log.
-  fetchRows?: (
+  // WHY: Returns already-filtered raw rows; transformRow then runs on each.
+  // `limit` is the cap + 1 so the route can detect truncation.
+  fetchRows: (
     filterGroup: FilterGroup,
     options: { limit: number; signal?: AbortSignal },
   ) => Promise<Record<string, unknown>[]>;

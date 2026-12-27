@@ -178,8 +178,7 @@ describe('report definition', () => {
     ]);
   });
 
-  it('opts out of caching and paginates client-side', () => {
-    expect(report().disableCache).toBe(true);
+  it('paginates client-side', () => {
     expect(report().clientSidePagination).toBe(true);
   });
 });

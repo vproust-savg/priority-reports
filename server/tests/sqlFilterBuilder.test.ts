@@ -9,7 +9,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { buildSqlWhere } from '../src/services/sqlFilterBuilder';
-import { applyServerClientFilters } from '../src/services/serverClientFilter';
+import { applyServerClientFilters } from './helpers/serverClientFilter';
 import type { FilterCondition, FilterGroup, FilterOperator, ColumnFilterMeta } from '@shared/types';
 
 const columns: ColumnFilterMeta[] = [

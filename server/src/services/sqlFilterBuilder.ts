@@ -3,7 +3,7 @@
 // PURPOSE: Converts a FilterGroup tree into a parameterized Postgres WHERE
 //          clause for the priority_reports.grv_receiving_log view.
 //          Text/enum/number semantics mirror applyServerClientFilters;
-//          date semantics mirror odataFilterBuilder (inclusive day bounds).
+//          date bounds are inclusive days.
 // USED BY: GRV Supabase query path (later task)
 // EXPORTS: buildSqlWhere
 // ═══════════════════════════════════════════════════════════════
@@ -103,7 +103,7 @@ function buildDateCondition(
 
   if (operator === 'isBetween' || operator === 'isInWeek') {
     if (!valueTo || !DATE_REGEX.test(valueTo)) return undefined;
-    // WHY: Same rule as odataFilterBuilder: an inverted range matches nothing, so skip it.
+    // WHY: An inverted range matches nothing, so skip it.
     if (value > valueTo) return undefined;
     // WHY: The column is a Postgres `date`, so BETWEEN is already inclusive of both days.
     return { sql: `${quotedColumn} BETWEEN ${p} AND ${p}`, params: [value, valueTo] };

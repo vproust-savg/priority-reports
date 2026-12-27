@@ -14,7 +14,7 @@ import { queryPriority } from '../src/services/priorityClient';
 import { getTemplate } from '../src/services/templateService';
 
 vi.mock('../src/services/supabaseDb', () => ({ querySupabase: vi.fn() }));
-vi.mock('../src/services/priorityClient', () => ({ queryPriority: vi.fn(), querySubform: vi.fn() }));
+vi.mock('../src/services/priorityClient', () => ({ queryPriority: vi.fn() }));
 vi.mock('../src/services/templateService', () => ({ getTemplate: vi.fn() }));
 
 const range = { from: '2026-10-29', to: '2026-11-03' };
@@ -39,7 +39,7 @@ function makeApp() {
     get: vi.fn(), set: vi.fn(), invalidate: vi.fn(), invalidateByPrefix: vi.fn(), isConnected: vi.fn(),
   };
   const app = Router();
-  app.use(createQueryRefreshRouter(cache), createQueryRouter(cache), createExportRouter(cache));
+  app.use(createQueryRefreshRouter(cache), createQueryRouter(), createExportRouter());
   // Dispatch parsed requests on this fixture's router, and capture the actual XLSX buffer.
   function post<T>(url: string, body: unknown) {
     return new Promise<{ status: number; body: T }>((resolve, reject) => {

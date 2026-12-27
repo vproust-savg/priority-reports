@@ -2,8 +2,8 @@
 // FILE: server/src/reports/customerReturnsSupabase.ts
 // PURPOSE: Customer Returns report backed by the Supabase view
 //          priority_reports.customer_returns_log (one row per return line,
-//          remarks already parsed and masked, file list as jsonb). Twin of
-//          customer-returns; hard-scoped to Final returns like the original.
+//          remarks already parsed and masked, file list as jsonb),
+//          hard-scoped to Final returns.
 // USED BY: config/reportRegistry.ts (auto-registers on import)
 // EXPORTS: transformCustomerReturnSupabaseRow, buildReturnsHistoryFloorWarnings,
 //          CUSTOMER_RETURNS_SUPABASE_HISTORY_FLOOR
@@ -17,10 +17,8 @@ import { buildSqlWhere } from '../services/sqlFilterBuilder';
 import { staysOnOrAfterFloor } from '../services/historyFloorWarnings';
 import { formatQuantityUnit } from '../services/customerReturnsLineItems';
 
-// WHY: Same keys, order and types as customer-returns so the widget, the
-// attachments cell and the fallback Excel behave identically. Only the
-// invoiceNum label differs: the view's ivnum is the credit memo (header IVNUM
-// is empty on every return in Priority, so the old column was always blank).
+// WHY: The invoiceNum column is labelled Credit Memo #: the view's ivnum is the credit memo (header IVNUM
+// is empty on every return in Priority).
 const columns: ColumnDefinition[] = [
   { key: 'date', label: 'Date', type: 'date' },
   { key: 'docNo', label: 'Doc #', type: 'string', copyable: true },
@@ -41,9 +39,8 @@ const columns: ColumnDefinition[] = [
   { key: 'expDate', label: 'Exp. Date', type: 'date' },
 ];
 
-// WHY: Every filter runs in SQL (filterLocation 'server'), unlike customer-returns
-// where remark and line-item filters ran in memory: the view already holds them as
-// columns. sqlColumn names the view column; it is the only thing interpolated into SQL.
+// WHY: Every filter runs in SQL (filterLocation 'server'): the view holds remark
+// and line-item values as columns. sqlColumn names the view column; it is the only thing interpolated into SQL.
 const filterColumns: ColumnFilterMeta[] = [
   { key: 'date', label: 'Date', filterType: 'date', filterLocation: 'server', sqlColumn: 'curdate' },
   { key: 'docNo', label: 'Doc #', filterType: 'text', filterLocation: 'server', sqlColumn: 'docno' },
@@ -64,7 +61,7 @@ const filterColumns: ColumnFilterMeta[] = [
 
 const VIEW = 'priority_reports.customer_returns_log';
 
-// WHY: Only committed returns belong on the dashboard, same rule as customer-returns.
+// WHY: Only committed returns belong on the dashboard.
 // The view holds every status, so the rule is applied here. It is a code constant,
 // not user input, so it is written into the SQL rather than bound.
 const FINAL_ONLY_SQL = "statdes = 'Final'";
@@ -76,12 +73,6 @@ const SELECT_SQL =
   'select docno, type, curdate, custname, cdes, ivnum, requested_by, request_method, ' +
   'return_details, food_safety_concern, files, kline, partname, pdes, tquant::text as tquant, ' +
   `tunitname, retreasoncode, retreasondes, toserialname, exp_date from ${VIEW}`;
-
-// WHY: buildQuery is required by ReportConfig but unused here: fetchRows replaces
-// the whole Priority path (query.ts and export.ts skip buildQuery for such reports).
-function buildQuery(): Record<string, never> {
-  return {};
-}
 
 async function fetchRows(
   filterGroup: FilterGroup,
@@ -104,8 +95,8 @@ type CustomerOptionRow = { custname: string; cdes: string | null };
 type ReturnCodeOptionRow = { code: string; des: string | null };
 type ReasonOptionRow = { v: string };
 
-// WHY: Dropdown options come from Final rows only, so none matches zero rows
-// (the same guard customer-returns applies to its Priority query). Each option's
+// WHY: Dropdown options come from Final rows only, so none matches zero rows.
+// Each option's
 // value equals the stored column value so the SQL equals filter matches.
 async function fetchFilters(): Promise<Record<string, FilterOption[]>> {
   const [customerRows, codeRows, reasonRows] = await Promise.all([
@@ -150,12 +141,12 @@ async function fetchFilters(): Promise<Record<string, FilterOption[]>> {
 type ViewFile = { extfilenum: number; name: string; suffix: string | null; size: number | null };
 
 // WHY: Dates arrive as raw 'YYYY-MM-DD' strings (supabaseDb parses the date type
-// that way); the client expects the midnight-UTC ISO form customer-returns returns.
+// that way); the client expects the midnight-UTC ISO form.
 function toMidnightUtc(value: unknown): string | null {
   return value ? `${value}T00:00:00Z` : null;
 }
 
-// WHY: Produces the same row keys as customer-returns. files is jsonb, which
+// WHY: files is jsonb, which
 // node-postgres already parses into an array; the attachment download only needs
 // num (EXTFILENUM) plus docNo/type, so the masked name is display-only.
 export function transformCustomerReturnSupabaseRow(raw: Record<string, unknown>): Record<string, unknown> {
@@ -202,18 +193,14 @@ reportRegistry.set('customer-returns-supabase', {
   id: 'customer-returns-supabase',
   name: 'Customer Returns (Supabase)',
   entity: VIEW,
-  disableCache: true,
   // WHY: fetchRows loads the whole filtered set (capped by query.ts); the widget
   // paginates in memory.
   clientSidePagination: true,
   columns,
   filterColumns,
-  buildQuery,
   transformRow: transformCustomerReturnSupabaseRow,
   fetchRows,
   fetchFilters,
-  // WHY: No-op kept so the /refresh route's optional-chain call site stays valid.
-  clearMemoryCache: () => {},
   queryWarnings: buildReturnsHistoryFloorWarnings,
   refreshSource: createDatedReportRefresh('return'),
 });

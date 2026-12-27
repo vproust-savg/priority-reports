@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════
 // FILE: server/tests/fetchRowsRoutes.test.ts
-// PURPOSE: Verify the optional fetchRows / refreshSource / queryWarnings
+// PURPOSE: Verify the fetchRows / refreshSource / queryWarnings
 //          report hooks in the query, export, filters and refresh routes.
 //          Fake reports only — the real Supabase report arrives later.
 // USED BY: Vitest
@@ -16,7 +16,6 @@ import { createExportRouter } from '../src/routes/export';
 import { createFiltersRouter } from '../src/routes/filters';
 import { createQueryRefreshRouter } from '../src/routes/queryRefresh';
 import { queryPriority } from '../src/services/priorityClient';
-import { applyServerClientFilters } from '../src/services/serverClientFilter';
 import { getTemplate } from '../src/services/templateService';
 import { generateFallbackExcel } from '../src/services/excelExporter';
 import { SupabaseNotConfiguredError } from '../src/services/supabaseDb';
@@ -24,7 +23,6 @@ import { SupabaseNotConfiguredError } from '../src/services/supabaseDb';
 // WHY: Hermetic — a fetchRows report must never reach Priority.
 vi.mock('../src/services/priorityClient', () => ({
   queryPriority: vi.fn().mockResolvedValue({ value: [{ DOCNO: 'P1' }] }),
-  querySubform: vi.fn(),
 }));
 vi.mock('../src/services/templateService', () => ({
   getTemplate: vi.fn().mockResolvedValue(null),
@@ -33,12 +31,6 @@ vi.mock('../src/services/excelExporter', () => ({
   generateTemplateExcel: vi.fn(),
   generateFallbackExcel: vi.fn().mockResolvedValue(Buffer.from('xlsx')),
 }));
-// WHY: Spy-through so the test can prove the export fetchRows path skips it.
-vi.mock('../src/services/serverClientFilter', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/services/serverClientFilter')>();
-  return { ...actual, applyServerClientFilters: vi.fn(actual.applyServerClientFilters) };
-});
-
 function makeStubCache(): CacheProvider & { invalidateByPrefix: ReturnType<typeof vi.fn> } {
   const stub = {
     get: vi.fn().mockResolvedValue(null),
@@ -59,7 +51,8 @@ function registerFakeReport(id: string, opts: Partial<ReportConfig> = {}): void 
     entity: 'FAKE',
     columns: [{ key: 'docNo', label: 'GRV #', type: 'string' }],
     filterColumns: [],
-    buildQuery: () => ({ $select: 'DOCNO', $top: 50, $skip: 0 }),
+    fetchRows: vi.fn().mockResolvedValue([]),
+    fetchFilters: vi.fn().mockResolvedValue({}),
     transformRow: (raw) => ({ docNo: raw.DOCNO }),
     ...opts,
   });
@@ -68,8 +61,8 @@ function registerFakeReport(id: string, opts: Partial<ReportConfig> = {}): void 
 function makeApp(cache: CacheProvider) {
   const app = express();
   app.use(express.json());
-  app.use('/api/v1/reports', createQueryRouter(cache));
-  app.use('/api/v1/reports', createExportRouter(cache));
+  app.use('/api/v1/reports', createQueryRouter());
+  app.use('/api/v1/reports', createExportRouter());
   app.use('/api/v1/reports', createFiltersRouter(cache));
   app.use('/api/v1/reports', createQueryRefreshRouter(cache));
   return app;
@@ -89,7 +82,7 @@ afterEach(() => {
 describe('POST /query — fetchRows branch', () => {
   it('bypasses Priority, stamps supabase provenance and transforms rows', async () => {
     const fetchRows = vi.fn().mockResolvedValue([{ DOCNO: 'S1' }, { DOCNO: 'S2' }]);
-    registerFakeReport('fr-a', { fetchRows, disableCache: true });
+    registerFakeReport('fr-a', { fetchRows });
 
     const client = await createTestClient(makeApp(makeStubCache()));
     const res = await client
@@ -107,7 +100,7 @@ describe('POST /query — fetchRows branch', () => {
 
   it('caps at 5,000 rows and adds the generic warning', async () => {
     const many = Array.from({ length: 5001 }, (_, i) => ({ DOCNO: `S${i}` }));
-    registerFakeReport('fr-a', { fetchRows: vi.fn().mockResolvedValue(many), disableCache: true });
+    registerFakeReport('fr-a', { fetchRows: vi.fn().mockResolvedValue(many) });
 
     const client = await createTestClient(makeApp(makeStubCache()));
     const res = await client
@@ -121,7 +114,7 @@ describe('POST /query — fetchRows branch', () => {
 
   it('paginates the fetched rows in memory', async () => {
     const rows = Array.from({ length: 5 }, (_, i) => ({ DOCNO: `S${i}` }));
-    registerFakeReport('fr-a', { fetchRows: vi.fn().mockResolvedValue(rows), disableCache: true });
+    registerFakeReport('fr-a', { fetchRows: vi.fn().mockResolvedValue(rows) });
 
     const client = await createTestClient(makeApp(makeStubCache()));
     const res = await client
@@ -134,9 +127,9 @@ describe('POST /query — fetchRows branch', () => {
   it('returns every capped row when clientSidePagination is set', async () => {
     const rows = Array.from({ length: 51 }, (_, i) => ({ DOCNO: `S${i}` }));
     registerFakeReport('fr-a', {
-      fetchRows: vi.fn().mockResolvedValue(rows), clientSidePagination: true, disableCache: true,
+      fetchRows: vi.fn().mockResolvedValue(rows), clientSidePagination: true,
     });
-    registerFakeReport('fr-b', { fetchRows: vi.fn().mockResolvedValue(rows), disableCache: true });
+    registerFakeReport('fr-b', { fetchRows: vi.fn().mockResolvedValue(rows) });
     const client = await createTestClient(makeApp(makeStubCache()));
 
     const paged = await client.post('/api/v1/reports/fr-a/query').send(queryBody);
@@ -152,7 +145,6 @@ describe('POST /query — fetchRows branch', () => {
     registerFakeReport('fr-a', {
       fetchRows: vi.fn().mockResolvedValue([{ DOCNO: 'S1' }]),
       queryWarnings: () => ['W'],
-      disableCache: true,
     });
 
     const client = await createTestClient(makeApp(makeStubCache()));
@@ -162,16 +154,13 @@ describe('POST /query — fetchRows branch', () => {
     expect(res.body.warnings).toContain('W');
   });
 
-  it('maps SupabaseNotConfiguredError to 503 and other errors to 502, leaving plain reports at 200', async () => {
+  it('maps SupabaseNotConfiguredError to 503 and other errors to 502', async () => {
     registerFakeReport('fr-a', {
       fetchRows: vi.fn().mockRejectedValue(new SupabaseNotConfiguredError()),
-      disableCache: true,
     });
     registerFakeReport('fr-b', {
       fetchRows: vi.fn().mockRejectedValue(new Error('boom')),
-      disableCache: true,
     });
-    registerFakeReport('fr-plain');
     const client = await createTestClient(makeApp(makeStubCache()));
 
     const a = await client.post('/api/v1/reports/fr-a/query').send(queryBody);
@@ -181,15 +170,11 @@ describe('POST /query — fetchRows branch', () => {
     const b = await client.post('/api/v1/reports/fr-b/query').send(queryBody);
     expect(b.status).toBe(502);
     expect(b.body.error).toBe('Failed to fetch from Supabase: boom');
-
-    const plain = await client.post('/api/v1/reports/fr-plain/query').send(queryBody);
-    expect(plain.status).toBe(200);
-    expect(plain.body.meta.source).toBe('priority-odata');
   });
 });
 
 describe('POST /export — fetchRows branch', () => {
-  it('fetches with limit ROW_CAP+1, skips client filters and Priority', async () => {
+  it('fetches with limit ROW_CAP+1, never reads Priority', async () => {
     const fetchRows = vi.fn().mockResolvedValue([{ DOCNO: 'S1' }]);
     registerFakeReport('fr-a', { fetchRows });
 
@@ -199,7 +184,6 @@ describe('POST /export — fetchRows branch', () => {
 
     expect(res.status).toBe(200);
     expect(fetchRows.mock.calls[0][1]).toMatchObject({ limit: 100_001 });
-    expect(applyServerClientFilters).not.toHaveBeenCalled();
     expect(queryPriority).not.toHaveBeenCalled();
     expect(getTemplate).not.toHaveBeenCalled(); // no exportConfig on the fake report
     expect(generateFallbackExcel).toHaveBeenCalledTimes(1);
@@ -248,14 +232,14 @@ describe('GET /filters — Supabase error mapping', () => {
     expect(res.body.error).toBe('Supabase is not configured for this report');
   });
 
-  it('keeps the Priority 502 message for reports without fetchRows', async () => {
+  it('maps other fetchFilters errors to 502', async () => {
     registerFakeReport('fr-plain', { fetchFilters: vi.fn().mockRejectedValue(new Error('boom')) });
 
     const client = await createTestClient(makeApp(makeStubCache()));
     const res = await client.get('/api/v1/reports/fr-plain/filters');
 
     expect(res.status).toBe(502);
-    expect(res.body.error).toBe('Failed to fetch filters: boom');
+    expect(res.body.error).toBe('Failed to fetch from Supabase: boom');
   });
 });
 
